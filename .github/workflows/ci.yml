@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  static:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pytest pyyaml
+      - run: for script in scripts/*.sh docker/*.sh; do bash -n "$script"; done
+      - run: python -m pytest tests -v
+
+  build-and-test:
+    needs: static
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free runner disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+      - uses: docker/setup-buildx-action@v3
+      - name: Export host user ids
+        run: |
+          echo "USER_UID=$(id -u)" >> "$GITHUB_ENV"
+          echo "USER_GID=$(id -g)" >> "$GITHUB_ENV"
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          tags: manip-dev:jazzy
+          load: true
+          build-args: |
+            USER_UID=${{ env.USER_UID }}
+            USER_GID=${{ env.USER_GID }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Build and test the workspace
+        run: |
+          docker run --rm -v "$PWD:/ws" \
+            -e GZ_IP=127.0.0.1 \
+            -e ROS_DOMAIN_ID=42 \
+            -e ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST \
+            manip-dev:jazzy \
+            bash -c "./scripts/build_ws.sh && ./scripts/test_ws.sh"
